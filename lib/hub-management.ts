@@ -173,18 +173,38 @@ export function createHubManagement(db: PrismaClient) {
       case 'payment.record': {
         const i = commandSchemas['payment.record'].parse(cmd.input), t = await tenant(tx, i.tenantId, i.version), s = t.subscription;
         if (!s) fail('SUBSCRIPTION', 'La empresa no tiene suscripción.');
-        const dates = period(i.start, i.end), paidAt = i.paidAt ? new Date(i.paidAt) : new Date();
-        if (paidAt > new Date(Date.now() + 300000)) fail('INVALID_INPUT', 'La fecha de pago no puede estar en el futuro.');
+        const dates = period(i.start, i.end), paidAt = i.paidAt ? new Date(i.paidAt) : i.status === 'PAID' ? new Date() : null;
+        if (paidAt && paidAt > new Date(Date.now() + 300000)) fail('INVALID_INPUT', 'La fecha de pago no puede estar en el futuro.');
         if (await tx.saaSPayment.findFirst({ where: { reference: i.reference } })) fail('PAYMENT_DUPLICATE', 'La referencia de pago ya fue registrada.', 409);
         const plan = await assignablePlan(tx, i.planId || s.planId, s.planId);
-        const p = await tx.saaSPayment.create({ data: { tenantId: t.id, subscriptionId: s.id, amount: i.amountCents / 100, currency: i.currency, status: 'PAID', method: i.method, reference: i.reference, notes: i.notes, paidAt, periodStart: dates.start, periodEnd: dates.end } });
+        const p = await tx.saaSPayment.create({ data: { tenantId: t.id, subscriptionId: s.id, amount: i.amountCents / 100, currency: i.currency, status: i.status, method: i.method, reference: i.reference, notes: i.notes, paidAt, periodStart: dates.start, periodEnd: dates.end } });
         const current = dates.start <= new Date() && dates.end > new Date();
-        if (current) {
+        if (i.status === 'PAID' && current) {
           await tx.subscription.update({ where: { id: s.id }, data: { planId: plan.id, status: 'ACTIVE', trialEndsAt: null, currentPeriodStart: dates.start, currentPeriodEnd: dates.end } });
           await tx.tenant.update({ where: { id: t.id }, data: { status: 'ACTIVE' } });
           await syncInheritedFeatures(tx, [t.id], plan.features, plan.hubManaged);
+        } else if (i.status === 'OVERDUE') {
+          await tx.subscription.update({ where: { id: s.id }, data: { status: 'PAST_DUE' } });
+          await tx.tenant.update({ where: { id: t.id }, data: { status: 'PAST_DUE' } });
         }
-        return { tenantId: t.id, paymentId: p.id, subscriptionUpdated: current ? 'true' : 'false' };
+        return { tenantId: t.id, paymentId: p.id, subscriptionUpdated: i.status === 'PAID' && current ? 'true' : 'false' };
+      }
+      case 'payment.status': {
+        const i = commandSchemas['payment.status'].parse(cmd.input), t = await tenant(tx, i.tenantId, i.version), s = t.subscription;
+        if (!s) fail('SUBSCRIPTION', 'La empresa no tiene suscripción.');
+        const pay = await tx.saaSPayment.findFirst({ where: { id: i.paymentId, tenantId: t.id } });
+        if (!pay) fail('NOT_FOUND', 'Pago no encontrado.', 404);
+        const paidAt = i.status === 'PAID' ? (i.paidAt ? new Date(i.paidAt) : pay.paidAt || new Date()) : null;
+        await tx.saaSPayment.update({ where: { id: pay.id }, data: { status: i.status, paidAt } });
+        const current = pay.periodStart <= new Date() && pay.periodEnd > new Date();
+        if (i.status === 'PAID' && current) {
+          await tx.subscription.update({ where: { id: s.id }, data: { status: 'ACTIVE', trialEndsAt: null, currentPeriodStart: pay.periodStart, currentPeriodEnd: pay.periodEnd } });
+          await tx.tenant.update({ where: { id: t.id }, data: { status: 'ACTIVE' } });
+        } else if (i.status === 'OVERDUE') {
+          await tx.subscription.update({ where: { id: s.id }, data: { status: 'PAST_DUE' } });
+          await tx.tenant.update({ where: { id: t.id }, data: { status: 'PAST_DUE' } });
+        }
+        return { tenantId: t.id, paymentId: pay.id, status: i.status };
       }
       case 'domain.add': {
         const i = commandSchemas['domain.add'].parse(cmd.input), t = await tenant(tx, i.tenantId, i.version); hostnameAllowed(i.hostname);

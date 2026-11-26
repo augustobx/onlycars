@@ -28,7 +28,8 @@ export const commandSchemas = {
   'admin.revoke': z.object({ ...base, userId: id }).strict(),
   'plan.create': z.object({ ...plan, code: z.string().min(2).max(50).regex(/^[A-Z0-9]+(?:-[A-Z0-9]+)*$/) }).strict(),
   'plan.update': z.object({ ...plan, planId: id, version }).strict(),
-  'payment.record': z.object({ ...base, amountCents: z.number().int().min(1).max(100000000000), currency: z.string().regex(/^[A-Z]{3}$/), method: text, reference: z.string().trim().min(1).max(128), notes: z.string().max(4000), start: date, end: date, paidAt: date.nullable().optional(), planId: id.optional() }).strict(),
+  'payment.record': z.object({ ...base, amountCents: z.number().int().min(1).max(100000000000), currency: z.string().regex(/^[A-Z]{3}$/), status: z.enum(['PENDING', 'PAID', 'OVERDUE', 'REFUNDED', 'VOID']).default('PAID'), method: text, reference: z.string().trim().min(1).max(128), notes: z.string().max(4000).default(''), start: date, end: date, dueAt: date.nullable().optional(), paidAt: date.nullable().optional(), planId: id.optional() }).strict(),
+  'payment.status': z.object({ ...base, paymentId: id, status: z.enum(['PENDING', 'PAID', 'OVERDUE', 'REFUNDED', 'VOID']), paidAt: date.nullable().optional() }).strict(),
   'domain.add': z.object({ ...base, hostname: z.string().trim().toLowerCase().min(3).max(253).regex(/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/), custom: z.boolean(), primary: z.boolean(), confirmOwnership: z.literal(true) }).strict(),
 } as const;
 export type HubOperation = keyof typeof commandSchemas;
@@ -37,7 +38,7 @@ export const rootSchema = z.object({ requestId: z.string().uuid(), actor: z.stri
 export type HubCommand = z.infer<typeof rootSchema>;
 export const CATALOG = {
   operations: OPERATIONS, modules: [...HUB_MODULES], limits: ['maxVehicles', 'maxLocations', 'maxUsers'], optionalLimits: [], currency: 'USD', destructiveDelete: false,
-  statuses: [...STATUSES], trialDates: true, immutableSlug: true, tenantFields: ['email', 'phone', 'address', 'city', 'cuit'], paymentPeriods: true, paymentLifecycle: false, domainManagement: true,
+  statuses: [...STATUSES], trialDates: true, immutableSlug: true, tenantFields: ['email', 'phone', 'address', 'city', 'cuit'], paymentPeriods: false, paymentLifecycle: true, domainManagement: true,
 };
 export function canonical(value: unknown): string {
   if (value instanceof Date) return JSON.stringify(value.toISOString());
